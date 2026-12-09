@@ -1,0 +1,30 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+**/secrets.json
+
+# .NET
+**/bin/
+**/obj/
+**/TestResults/
+**/*.user
+**/*.suo
+.vs/
+
+# Node / Expo
+**/node_modules/
+**/dist/
+**/.expo/
+**/.expo-shared/
+**/coverage/
+**/web-build/
+**/.turbo/
+**/npm-debug.log*
+
+# IDE and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db

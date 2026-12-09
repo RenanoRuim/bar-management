@@ -1,0 +1,27 @@
+using System.ComponentModel.DataAnnotations;
+using BarManagement.Domain.Products;
+
+namespace BarManagement.Api.Contracts;
+
+public sealed class UpdateProductRequest : IValidatableObject
+{
+    [Required]
+    [RegularExpression(@".*\S.*", ErrorMessage = "O nome não pode ficar vazio.")]
+    public string? Name { get; init; }
+
+    [Required]
+    public decimal? SalePrice { get; init; }
+
+    [Required]
+    public ProductType? Type { get; init; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (SalePrice is <= 0)
+        {
+            yield return new ValidationResult(
+                "O preço de venda precisa ser maior que zero.",
+                [nameof(SalePrice)]);
+        }
+    }
+}

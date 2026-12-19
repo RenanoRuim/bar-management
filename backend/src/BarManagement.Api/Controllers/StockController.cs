@@ -14,11 +14,17 @@ namespace BarManagement.Api.Controllers;
 [Route("api/stock/{sectorName}")]
 public sealed class StockController : ControllerBase
 {
-    private readonly IProductService _productService;
+    private const long MaxImageBytes = 2 * 1024 * 1024;
 
-    public StockController(IProductService productService)
+    private readonly IProductService _productService;
+    private readonly IWebHostEnvironment _environment;
+
+    public StockController(
+        IProductService productService,
+        IWebHostEnvironment environment)
     {
         _productService = productService;
+        _environment = environment;
     }
 
     [HttpGet("products")]
@@ -90,7 +96,8 @@ public sealed class StockController : ControllerBase
             request.SalePrice,
             request.Type,
             userId.Value,
-            cancellationToken);
+            cancellationToken,
+            request.ImageUrl);
         return CreatedAtAction(
             nameof(GetProducts),
             new { sectorName },
@@ -123,16 +130,154 @@ public sealed class StockController : ControllerBase
             return BadRequest("Produtos da Cozinha não usam preço nem categoria comercial.");
         }
 
+        var existing = await _productService.GetByIdAsync(id, sector, cancellationToken);
+        if (existing is null)
+        {
+            return NotFound();
+        }
+
+        var previousImage = existing.ImageUrl;
         var product = await _productService.UpdateDetailsAsync(
             id,
             request.Name!,
             request.SalePrice,
             request.Type,
             sector,
+            cancellationToken,
+            request.ImageUrl);
+        if (product is null)
+        {
+            return NotFound();
+        }
+
+        if (!string.Equals(previousImage, product.ImageUrl, StringComparison.Ordinal))
+        {
+            TryDeleteLocalUpload(previousImage);
+        }
+
+        return Ok(ProductsControllerResponse.ToResponse(product));
+    }
+
+    [HttpPost("products/{id:guid}/image")]
+    [Authorize(Roles = RoleNames.Admin)]
+    [RequestSizeLimit(MaxImageBytes + 64 * 1024)]
+    public async Task<ActionResult<ProductResponse>> UploadProductImage(
+        string sectorName,
+        Guid id,
+        IFormFile? file,
+        CancellationToken cancellationToken)
+    {
+        if (!TryParseSector(sectorName, out var sector))
+        {
+            return BadRequest("Setor inválido. Use Bar ou Cozinha.");
+        }
+
+        if (file is null || file.Length <= 0)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "Imagem obrigatória",
+                Detail = "Selecione um arquivo JPEG, PNG ou WebP."
+            });
+        }
+
+        if (file.Length > MaxImageBytes)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "Arquivo muito grande",
+                Detail = "A imagem deve ter no máximo 2 MB."
+            });
+        }
+
+        var existing = await _productService.GetByIdAsync(id, sector, cancellationToken);
+        if (existing is null)
+        {
+            return NotFound();
+        }
+
+        await using var inputStream = file.OpenReadStream();
+        var header = new byte[12];
+        var headerRead = await ReadHeaderAsync(inputStream, header, cancellationToken);
+        var extension = DetectImageExtension(header.AsSpan(0, headerRead));
+        if (extension is null)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "Formato inválido",
+                Detail = "Envie apenas imagens válidas nos formatos JPEG, PNG ou WebP."
+            });
+        }
+
+        var productsUploadDir = Path.Combine(
+            _environment.ContentRootPath,
+            "uploads",
+            "products");
+        Directory.CreateDirectory(productsUploadDir);
+
+        var fileName = $"{Guid.NewGuid():N}{extension}";
+        var physicalPath = Path.Combine(productsUploadDir, fileName);
+        inputStream.Position = 0;
+        await using (var outputStream = System.IO.File.Create(physicalPath))
+        {
+            await inputStream.CopyToAsync(outputStream, cancellationToken);
+        }
+
+        var relativeUrl = $"/uploads/products/{fileName}";
+        var previousImage = existing.ImageUrl;
+        var updated = await _productService.UpdateImageAsync(
+            id,
+            sector,
+            relativeUrl,
             cancellationToken);
-        return product is null
-            ? NotFound()
-            : Ok(ProductsControllerResponse.ToResponse(product));
+        if (updated is null)
+        {
+            TryDeletePhysicalFile(physicalPath);
+            return NotFound();
+        }
+
+        if (!string.Equals(previousImage, relativeUrl, StringComparison.Ordinal))
+        {
+            TryDeleteLocalUpload(previousImage);
+        }
+
+        return Ok(ProductsControllerResponse.ToResponse(updated));
+    }
+
+    [HttpDelete("products/{id:guid}/image")]
+    [Authorize(Roles = RoleNames.Admin)]
+    public async Task<ActionResult<ProductResponse>> RemoveProductImage(
+        string sectorName,
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        if (!TryParseSector(sectorName, out var sector))
+        {
+            return BadRequest("Setor inválido. Use Bar ou Cozinha.");
+        }
+
+        var existing = await _productService.GetByIdAsync(id, sector, cancellationToken);
+        if (existing is null)
+        {
+            return NotFound();
+        }
+
+        var previousImage = existing.ImageUrl;
+        var updated = await _productService.UpdateImageAsync(
+            id,
+            sector,
+            imageUrl: null,
+            cancellationToken);
+        if (updated is null)
+        {
+            return NotFound();
+        }
+
+        TryDeleteLocalUpload(previousImage);
+        return Ok(ProductsControllerResponse.ToResponse(updated));
     }
 
     [HttpDelete("products/{id:guid}")]
@@ -306,6 +451,108 @@ public sealed class StockController : ControllerBase
         return ToStockChangeResult(result);
     }
 
+    private static async Task<int> ReadHeaderAsync(
+        Stream stream,
+        byte[] buffer,
+        CancellationToken cancellationToken)
+    {
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(
+                buffer.AsMemory(total, buffer.Length - total),
+                cancellationToken);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        return total;
+    }
+
+    private static string? DetectImageExtension(ReadOnlySpan<byte> header)
+    {
+        // JPEG: FF D8 FF
+        if (header.Length >= 3 &&
+            header[0] == 0xFF &&
+            header[1] == 0xD8 &&
+            header[2] == 0xFF)
+        {
+            return ".jpg";
+        }
+
+        // PNG: 89 50 4E 47 0D 0A 1A 0A
+        if (header.Length >= 8 &&
+            header[0] == 0x89 &&
+            header[1] == 0x50 &&
+            header[2] == 0x4E &&
+            header[3] == 0x47 &&
+            header[4] == 0x0D &&
+            header[5] == 0x0A &&
+            header[6] == 0x1A &&
+            header[7] == 0x0A)
+        {
+            return ".png";
+        }
+
+        // WebP: "RIFF" .... "WEBP"
+        if (header.Length >= 12 &&
+            header[0] == 0x52 &&
+            header[1] == 0x49 &&
+            header[2] == 0x46 &&
+            header[3] == 0x46 &&
+            header[8] == 0x57 &&
+            header[9] == 0x45 &&
+            header[10] == 0x42 &&
+            header[11] == 0x50)
+        {
+            return ".webp";
+        }
+
+        return null;
+    }
+
+    private void TryDeleteLocalUpload(string? imageUrl)
+    {
+        if (string.IsNullOrWhiteSpace(imageUrl) ||
+            !imageUrl.StartsWith("/uploads/products/", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var fileName = Path.GetFileName(imageUrl);
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return;
+        }
+
+        var uploadsDir = Path.GetFullPath(
+            Path.Combine(_environment.ContentRootPath, "uploads", "products"));
+        var candidate = Path.GetFullPath(Path.Combine(uploadsDir, fileName));
+        if (candidate.StartsWith(uploadsDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            TryDeletePhysicalFile(candidate);
+        }
+    }
+
+    private static void TryDeletePhysicalFile(string physicalPath)
+    {
+        try
+        {
+            if (System.IO.File.Exists(physicalPath))
+            {
+                System.IO.File.Delete(physicalPath);
+            }
+        }
+        catch
+        {
+            // Cleanup failure must not break database update response.
+        }
+    }
+
     private IActionResult ToStockChangeResult(StockChangeResult result)
     {
         if (result.Status is StockChangeStatus.Applied or StockChangeStatus.AlreadyApplied)
@@ -407,7 +654,8 @@ internal static class ProductsControllerResponse
             product.Quantity,
             product.SalePrice,
             product.Type,
-            product.Sector);
+            product.Sector,
+            product.ImageUrl);
     }
 
     internal static StockMovementResponse ToResponse(StockMovement movement)

@@ -22,6 +22,398 @@ namespace BarManagement.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("BarManagement.Domain.Finance.FinancialCategory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Kind", "Name")
+                        .IsUnique();
+
+                    b.ToTable("financial_categories", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("10000000-0000-0000-0000-000000000001"),
+                            IsActive = true,
+                            Kind = "Receita",
+                            Name = "Vendas"
+                        },
+                        new
+                        {
+                            Id = new Guid("10000000-0000-0000-0000-000000000002"),
+                            IsActive = true,
+                            Kind = "Receita",
+                            Name = "Outras receitas"
+                        },
+                        new
+                        {
+                            Id = new Guid("20000000-0000-0000-0000-000000000001"),
+                            IsActive = true,
+                            Kind = "Despesa",
+                            Name = "Operacionais"
+                        },
+                        new
+                        {
+                            Id = new Guid("20000000-0000-0000-0000-000000000002"),
+                            IsActive = true,
+                            Kind = "Despesa",
+                            Name = "Administrativas"
+                        });
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Finance.FinancialEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<string>("CancellationReason")
+                        .HasColumnType("text")
+                        .HasColumnName("cancellation_reason");
+
+                    b.Property<DateTime?>("CancelledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancelled_at_utc");
+
+                    b.Property<Guid?>("CancelledByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("cancelled_by_user_id");
+
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("category_id");
+
+                    b.Property<DateTime>("CompetenceDateUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("competence_date_utc");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<DateTime>("DueDateUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("due_date_utc");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid?>("SaleId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sale_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Supplier")
+                        .HasColumnType("text")
+                        .HasColumnName("supplier");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by_user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CancelledByUserId");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("SaleId")
+                        .IsUnique();
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("UpdatedByUserId");
+
+                    b.ToTable("financial_entries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_financial_entries_amount", "amount > 0");
+
+                            t.HasCheckConstraint("ck_financial_entries_cancelled_fields", "(status <> 'Cancelado' AND cancelled_at_utc IS NULL AND cancelled_by_user_id IS NULL AND cancellation_reason IS NULL) OR (status = 'Cancelado' AND cancelled_at_utc IS NOT NULL AND cancelled_by_user_id IS NOT NULL AND cancellation_reason IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_financial_entries_kind", "kind IN ('Receber', 'Pagar')");
+
+                            t.HasCheckConstraint("ck_financial_entries_receivable_sale", "(kind = 'Pagar' AND sale_id IS NULL) OR (kind = 'Receber' AND sale_id IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_financial_entries_status", "status IN ('Pendente', 'Parcial', 'Pago', 'Vencido', 'Cancelado')");
+                        });
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Finance.FinancialEntryAdjustment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("AmountDelta")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount_delta");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<Guid>("EntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("entry_id");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operation_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("EntryId");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.ToTable("financial_entry_adjustments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_financial_entry_adjustments_delta", "amount_delta <> 0");
+                        });
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Finance.FinancialPayment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<Guid>("EntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("entry_id");
+
+                    b.Property<DateTime?>("EstornadoAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("estornado_at_utc");
+
+                    b.Property<Guid?>("EstornadoByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("estornado_by_user_id");
+
+                    b.Property<Guid?>("EstornoOperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("estorno_operation_id");
+
+                    b.Property<string>("EstornoReason")
+                        .HasColumnType("text")
+                        .HasColumnName("estorno_reason");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("method");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text")
+                        .HasColumnName("note");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operation_id");
+
+                    b.Property<DateTime>("PaidAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("paid_at_utc");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("EntryId");
+
+                    b.HasIndex("EstornadoByUserId");
+
+                    b.HasIndex("EstornoOperationId")
+                        .IsUnique();
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.ToTable("financial_payments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_financial_payments_amount", "amount > 0");
+
+                            t.HasCheckConstraint("ck_financial_payments_estorno_fields", "(status = 'Confirmado' AND estornado_at_utc IS NULL AND estornado_by_user_id IS NULL AND estorno_reason IS NULL AND estorno_operation_id IS NULL) OR (status = 'Estornado' AND estornado_at_utc IS NOT NULL AND estornado_by_user_id IS NOT NULL AND estorno_reason IS NOT NULL AND estorno_operation_id IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_financial_payments_method", "method IN ('Dinheiro', 'PIX', 'CartaoDebito', 'CartaoCredito')");
+
+                            t.HasCheckConstraint("ck_financial_payments_status", "status IN ('Confirmado', 'Estornado')");
+                        });
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Orders.DailyMenu", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<DateOnly>("MenuDate")
+                        .HasColumnType("date")
+                        .HasColumnName("menu_date");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("published_at_utc");
+
+                    b.Property<Guid?>("PublishedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("published_by_user_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("MenuDate")
+                        .IsUnique();
+
+                    b.HasIndex("PublishedByUserId");
+
+                    b.ToTable("daily_menus", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_daily_menus_status", "status IN ('Rascunho', 'Publicado')");
+                        });
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Orders.DailyMenuItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("DailyMenuId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("daily_menu_id");
+
+                    b.Property<Guid>("DishId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("dish_id");
+
+                    b.Property<string>("DishName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("dish_name");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("display_order");
+
+                    b.Property<bool>("IsAvailable")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_available");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("price");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DishId");
+
+                    b.HasIndex("DailyMenuId", "DishId")
+                        .IsUnique();
+
+                    b.HasIndex("DailyMenuId", "DisplayOrder");
+
+                    b.ToTable("daily_menu_items", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_daily_menu_items_order", "display_order >= 0");
+
+                            t.HasCheckConstraint("ck_daily_menu_items_price", "price > 0");
+                        });
+                });
+
             modelBuilder.Entity("BarManagement.Domain.Orders.DiningOrder", b =>
                 {
                     b.Property<Guid>("Id")
@@ -384,6 +776,11 @@ namespace BarManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("ImageUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("image_url");
+
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -416,7 +813,7 @@ namespace BarManagement.Infrastructure.Persistence.Migrations
 
                     b.ToTable("products", null, t =>
                         {
-                            t.HasCheckConstraint("ck_products_commercial_fields_by_sector", "(sector = 'Bar' AND sale_price > 0 AND type IN ('Bebidas', 'Lanches', 'Doces')) OR (sector = 'Cozinha' AND sale_price IS NULL AND type IS NULL)");
+                            t.HasCheckConstraint("ck_products_commercial_fields_by_sector", "(sector = 'Bar' AND sale_price IS NOT NULL AND sale_price > 0 AND type IS NOT NULL AND type IN ('Bebidas', 'Lanches', 'Doces')) OR (sector = 'Cozinha' AND sale_price IS NULL AND type IS NULL)");
 
                             t.HasCheckConstraint("ck_products_quantity_non_negative", "quantity >= 0");
 
@@ -490,6 +887,169 @@ namespace BarManagement.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_stock_movements_type_allowed", "type IN ('SaldoInicial', 'Entrada', 'Retirada', 'AjusteCompensatorio')");
                         });
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.WorkHours.WorkInterval", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("EndOperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("end_operation_id");
+
+                    b.Property<DateTime?>("EndedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ended_at_utc");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operation_id");
+
+                    b.Property<Guid>("ShiftId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("shift_id");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at_utc");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EndOperationId")
+                        .IsUnique();
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("ShiftId", "StartedAtUtc");
+
+                    b.ToTable("work_intervals", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_work_intervals_order", "ended_at_utc IS NULL OR ended_at_utc >= started_at_utc");
+
+                            t.HasCheckConstraint("ck_work_intervals_started", "started_at_utc IS NOT NULL");
+                        });
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.WorkHours.WorkShift", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<Guid>("EmployeeUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("employee_user_id");
+
+                    b.Property<Guid?>("EndOperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("end_operation_id");
+
+                    b.Property<DateTime?>("EndedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ended_at_utc");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operation_id");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at_utc");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("EndOperationId")
+                        .IsUnique();
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("EmployeeUserId", "StartedAtUtc");
+
+                    b.HasIndex("EmployeeUserId", "Status");
+
+                    b.ToTable("work_shifts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_work_shifts_closed_fields", "(status = 'Aberto' AND ended_at_utc IS NULL) OR (status IN ('Fechado', 'Corrigido') AND ended_at_utc IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_work_shifts_status", "status IN ('Aberto', 'Fechado', 'Corrigido')");
+                        });
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.WorkHours.WorkShiftCorrection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CorrectedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("corrected_by_user_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("FieldName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("field_name");
+
+                    b.Property<Guid?>("IntervalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("interval_id");
+
+                    b.Property<string>("NewValue")
+                        .HasColumnType("text")
+                        .HasColumnName("new_value");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("operation_id");
+
+                    b.Property<string>("PreviousValue")
+                        .HasColumnType("text")
+                        .HasColumnName("previous_value");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid>("ShiftId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("shift_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CorrectedByUserId");
+
+                    b.HasIndex("IntervalId");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("ShiftId");
+
+                    b.ToTable("work_shift_corrections", (string)null);
                 });
 
             modelBuilder.Entity("BarManagement.Infrastructure.Persistence.ApplicationUser", b =>
@@ -687,6 +1247,102 @@ namespace BarManagement.Infrastructure.Persistence.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("BarManagement.Domain.Finance.FinancialEntry", b =>
+                {
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CancelledByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BarManagement.Domain.Finance.FinancialCategory", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BarManagement.Domain.Orders.Sale", null)
+                        .WithMany()
+                        .HasForeignKey("SaleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UpdatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Category");
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Finance.FinancialEntryAdjustment", b =>
+                {
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BarManagement.Domain.Finance.FinancialEntry", null)
+                        .WithMany("Adjustments")
+                        .HasForeignKey("EntryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Finance.FinancialPayment", b =>
+                {
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BarManagement.Domain.Finance.FinancialEntry", null)
+                        .WithMany("Payments")
+                        .HasForeignKey("EntryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("EstornadoByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Orders.DailyMenu", b =>
+                {
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("PublishedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Orders.DailyMenuItem", b =>
+                {
+                    b.HasOne("BarManagement.Domain.Orders.DailyMenu", null)
+                        .WithMany("Items")
+                        .HasForeignKey("DailyMenuId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BarManagement.Domain.Orders.MenuDish", null)
+                        .WithMany()
+                        .HasForeignKey("DishId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("BarManagement.Domain.Orders.DiningOrder", b =>
                 {
                     b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
@@ -834,6 +1490,50 @@ namespace BarManagement.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("BarManagement.Domain.WorkHours.WorkInterval", b =>
+                {
+                    b.HasOne("BarManagement.Domain.WorkHours.WorkShift", null)
+                        .WithMany("Intervals")
+                        .HasForeignKey("ShiftId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.WorkHours.WorkShift", b =>
+                {
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.WorkHours.WorkShiftCorrection", b =>
+                {
+                    b.HasOne("BarManagement.Infrastructure.Persistence.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CorrectedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("BarManagement.Domain.WorkHours.WorkInterval", null)
+                        .WithMany()
+                        .HasForeignKey("IntervalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("BarManagement.Domain.WorkHours.WorkShift", null)
+                        .WithMany("Corrections")
+                        .HasForeignKey("ShiftId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<System.Guid>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole<System.Guid>", null)
@@ -885,6 +1585,18 @@ namespace BarManagement.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("BarManagement.Domain.Finance.FinancialEntry", b =>
+                {
+                    b.Navigation("Adjustments");
+
+                    b.Navigation("Payments");
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.Orders.DailyMenu", b =>
+                {
+                    b.Navigation("Items");
+                });
+
             modelBuilder.Entity("BarManagement.Domain.Orders.DiningOrder", b =>
                 {
                     b.Navigation("Items");
@@ -900,6 +1612,13 @@ namespace BarManagement.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("BarManagement.Domain.Orders.RestaurantTable", b =>
                 {
                     b.Navigation("Orders");
+                });
+
+            modelBuilder.Entity("BarManagement.Domain.WorkHours.WorkShift", b =>
+                {
+                    b.Navigation("Corrections");
+
+                    b.Navigation("Intervals");
                 });
 #pragma warning restore 612, 618
         }

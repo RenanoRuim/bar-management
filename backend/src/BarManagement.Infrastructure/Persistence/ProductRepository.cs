@@ -21,6 +21,7 @@ public sealed class ProductRepository : IProductRepository
         return await _dbContext.Products
             .AsNoTracking()
             .Where(product => product.IsActive && product.Sector == sector)
+            .OrderBy(product => product.Name)
             .ToListAsync(cancellationToken);
     }
 
@@ -54,6 +55,7 @@ public sealed class ProductRepository : IProductRepository
         decimal? salePrice,
         ProductType? type,
         StockSector sector,
+        string? imageUrl,
         CancellationToken cancellationToken)
     {
         var product = await _dbContext.Products
@@ -66,7 +68,29 @@ public sealed class ProductRepository : IProductRepository
             return null;
         }
 
-        product.UpdateDetails(name, salePrice, type);
+        product.UpdateDetails(name, salePrice, type, imageUrl);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        return product;
+    }
+
+    public async Task<Product?> UpdateImageAsync(
+        Guid id,
+        StockSector sector,
+        string? imageUrl,
+        CancellationToken cancellationToken)
+    {
+        var product = await _dbContext.Products
+            .FirstOrDefaultAsync(
+                item => item.Id == id && item.IsActive && item.Sector == sector,
+                cancellationToken);
+
+        if (product is null)
+        {
+            return null;
+        }
+
+        product.SetImageUrl(imageUrl);
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         return product;

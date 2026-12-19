@@ -33,9 +33,10 @@ public sealed class ProductService : IProductService
         decimal? salePrice,
         ProductType? type,
         Guid createdByUserId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? imageUrl = null)
     {
-        var product = new Product(name, quantity, sector, salePrice, type);
+        var product = new Product(name, quantity, sector, salePrice, type, imageUrl);
         await _productRepository.AddAsync(product, createdByUserId, cancellationToken);
 
         return product;
@@ -47,7 +48,8 @@ public sealed class ProductService : IProductService
         decimal? salePrice,
         ProductType? type,
         StockSector sector,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? imageUrl = null)
     {
         return _productRepository.UpdateDetailsAsync(
             id,
@@ -55,7 +57,17 @@ public sealed class ProductService : IProductService
             salePrice,
             type,
             sector,
+            imageUrl,
             cancellationToken);
+    }
+
+    public Task<Product?> UpdateImageAsync(
+        Guid id,
+        StockSector sector,
+        string? imageUrl,
+        CancellationToken cancellationToken)
+    {
+        return _productRepository.UpdateImageAsync(id, sector, imageUrl, cancellationToken);
     }
 
     public Task<bool> DeactivateAsync(

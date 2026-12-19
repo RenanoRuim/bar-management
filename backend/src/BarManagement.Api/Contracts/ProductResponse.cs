@@ -8,4 +8,5 @@ public sealed record ProductResponse(
     int Quantity,
     decimal? SalePrice,
     ProductType? Type,
-    StockSector Sector = StockSector.Bar);
+    StockSector Sector = StockSector.Bar,
+    string? ImageUrl = null);

@@ -1,14 +1,23 @@
+using System.Text.RegularExpressions;
+
 namespace BarManagement.Domain.Products;
 
-public sealed class Product
+public sealed partial class Product
 {
+    public const int MaxImageUrlLength = 500;
+
     private Product()
     {
         Name = string.Empty;
     }
 
-    public Product(string name, int quantity, decimal salePrice, ProductType type)
-        : this(name, quantity, StockSector.Bar, salePrice, type)
+    public Product(
+        string name,
+        int quantity,
+        decimal salePrice,
+        ProductType type,
+        string? imageUrl = null)
+        : this(name, quantity, StockSector.Bar, salePrice, type, imageUrl)
     {
     }
 
@@ -17,7 +26,8 @@ public sealed class Product
         int quantity,
         StockSector sector,
         decimal? salePrice,
-        ProductType? type)
+        ProductType? type,
+        string? imageUrl = null)
     {
         if (quantity < 0)
         {
@@ -59,6 +69,7 @@ public sealed class Product
         Sector = sector;
         SalePrice = salePrice;
         Type = type;
+        ImageUrl = NormalizeImageUrl(imageUrl);
         IsActive = true;
     }
 
@@ -72,11 +83,17 @@ public sealed class Product
 
     public ProductType? Type { get; private set; }
 
+    public string? ImageUrl { get; private set; }
+
     public bool IsActive { get; private set; }
 
     public StockSector Sector { get; private set; }
 
-    public void UpdateDetails(string name, decimal? salePrice, ProductType? type)
+    public void UpdateDetails(
+        string name,
+        decimal? salePrice,
+        ProductType? type,
+        string? imageUrl = null)
     {
         if (salePrice is <= 0)
         {
@@ -103,6 +120,12 @@ public sealed class Product
         Name = NormalizeName(name);
         SalePrice = salePrice;
         Type = type;
+        ImageUrl = NormalizeImageUrl(imageUrl);
+    }
+
+    public void SetImageUrl(string? imageUrl)
+    {
+        ImageUrl = NormalizeImageUrl(imageUrl);
     }
 
     public void Deactivate()
@@ -110,9 +133,58 @@ public sealed class Product
         IsActive = false;
     }
 
+    public static bool IsValidImageUrl(string? raw, out string? errorMessage)
+    {
+        errorMessage = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return true;
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.Length > MaxImageUrlLength)
+        {
+            errorMessage = $"A URL da imagem deve ter no máximo {MaxImageUrlLength} caracteres.";
+            return false;
+        }
+
+        if (SafeLocalUploadPathRegex().IsMatch(trimmed))
+        {
+            return true;
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+            !string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return true;
+        }
+
+        errorMessage = "Informe uma URL http(s) válida ou um caminho de imagem enviado ao servidor.";
+        return false;
+    }
+
+    private static string? NormalizeImageUrl(string? imageUrl)
+    {
+        if (string.IsNullOrWhiteSpace(imageUrl))
+        {
+            return null;
+        }
+
+        if (!IsValidImageUrl(imageUrl, out var errorMessage))
+        {
+            throw new ArgumentException(errorMessage, nameof(imageUrl));
+        }
+
+        return imageUrl.Trim();
+    }
+
     private static string NormalizeName(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return name.Trim();
     }
+
+    [GeneratedRegex(@"^/uploads/products/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SafeLocalUploadPathRegex();
 }

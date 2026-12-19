@@ -24,6 +24,13 @@ public interface IProductRepository
         decimal? salePrice,
         ProductType? type,
         StockSector sector,
+        string? imageUrl,
+        CancellationToken cancellationToken);
+
+    Task<Product?> UpdateImageAsync(
+        Guid id,
+        StockSector sector,
+        string? imageUrl,
         CancellationToken cancellationToken);
 
     Task<bool> DeactivateAsync(

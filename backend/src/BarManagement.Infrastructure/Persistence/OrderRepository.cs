@@ -1,4 +1,5 @@
 using BarManagement.Application.Orders;
+using BarManagement.Domain.Finance;
 using BarManagement.Domain.Orders;
 using BarManagement.Domain.Products;
 using Microsoft.EntityFrameworkCore;
@@ -297,13 +298,39 @@ public sealed class OrderRepository : IOrderRepository
                     return new OrderItemWriteResult(OrderOperationStatus.NotFound);
                 }
 
+                var today = GetSaoPauloDate(DateTime.UtcNow);
+                var publishedMenu = await _dbContext.DailyMenus
+                    .AsNoTracking()
+                    .Include(menu => menu.Items)
+                    .FirstOrDefaultAsync(
+                        menu =>
+                            menu.MenuDate == today &&
+                            menu.Status == DailyMenuStatus.Publicado,
+                        cancellationToken);
+                var menuItemName = dish.Name;
+                var menuItemPrice = dish.SalePrice;
+                if (publishedMenu is not null)
+                {
+                    var menuItem = publishedMenu.Items
+                        .FirstOrDefault(candidate => candidate.DishId == dish.Id);
+                    if (menuItem is null || !menuItem.IsAvailable)
+                    {
+                        await transaction.RollbackAsync(cancellationToken);
+                        return new OrderItemWriteResult(
+                            OrderOperationStatus.MenuUnavailable);
+                    }
+
+                    menuItemName = menuItem!.DishName;
+                    menuItemPrice = menuItem.Price;
+                }
+
                 item = OrderItem.ForMenuDish(
                     orderId,
                     dish.Id,
                     operationId,
-                    dish.Name,
+                    menuItemName,
                     quantity,
-                    dish.SalePrice,
+                    menuItemPrice,
                     createdByUserId);
             }
 
@@ -539,6 +566,43 @@ public sealed class OrderRepository : IOrderRepository
 
             sale.Order.ReopenAfterReturn();
         }
+        else
+        {
+            var receivableExists = await _dbContext.FinancialEntries
+                .AnyAsync(
+                    entry => entry.SaleId == saleId,
+                    cancellationToken);
+            if (!receivableExists)
+            {
+                var revenueCategoryId = await _dbContext.FinancialCategories
+                    .AsNoTracking()
+                    .Where(category =>
+                        category.IsActive &&
+                        category.Kind == FinancialCategoryKind.Receita)
+                    .OrderByDescending(category =>
+                        category.Id == FinancialCategory.DefaultSalesRevenueCategoryId)
+                    .ThenBy(category => category.Name)
+                    .Select(category => (Guid?)category.Id)
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (revenueCategoryId is null)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return new OrderWriteResult(OrderOperationStatus.Conflict);
+                }
+
+                var validatedAtUtc = sale.ReviewedAtUtc!.Value;
+                var receivable = FinancialEntry.CreateReceivableForSale(
+                    revenueCategoryId.Value,
+                    sale.Id,
+                    $"Venda validada {sale.Id}",
+                    sale.Total,
+                    validatedAtUtc,
+                    reviewerUserId);
+                await _dbContext.FinancialEntries.AddAsync(
+                    receivable,
+                    cancellationToken);
+            }
+        }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -588,6 +652,23 @@ public sealed class OrderRepository : IOrderRepository
                item.ProductId == productId &&
                item.MenuDishId == menuDishId &&
                item.Quantity == quantity;
+    }
+
+    private static DateOnly GetSaoPauloDate(DateTime utcNow)
+    {
+        TimeZoneInfo timezone;
+        try
+        {
+            timezone = TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            timezone = TimeZoneInfo.FindSystemTimeZoneById(
+                "E. South America Standard Time");
+        }
+
+        var local = TimeZoneInfo.ConvertTimeFromUtc(utcNow, timezone);
+        return DateOnly.FromDateTime(local);
     }
 
     private void Detach(object? entity)

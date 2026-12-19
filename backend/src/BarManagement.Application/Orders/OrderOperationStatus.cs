@@ -10,5 +10,6 @@ public enum OrderOperationStatus
     Conflict,
     InsufficientStock,
     EmptyOrder,
-    TableHasOpenOrder
+    TableHasOpenOrder,
+    MenuUnavailable
 }

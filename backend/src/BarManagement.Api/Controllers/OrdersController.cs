@@ -334,6 +334,7 @@ public sealed class OrdersController : ControllerBase
         {
             OrderOperationStatus.Closed => "Pedido fechado",
             OrderOperationStatus.InsufficientStock => "Estoque insuficiente",
+            OrderOperationStatus.MenuUnavailable => "Prato indisponivel no cardapio",
             OrderOperationStatus.EmptyOrder => "Pedido sem itens válidos",
             OrderOperationStatus.Conflict => "Operação conflitante",
             _ => "Não foi possível concluir a operação"

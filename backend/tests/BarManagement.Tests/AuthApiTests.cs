@@ -7,8 +7,10 @@ using BarManagement.Api.Contracts;
 using BarManagement.Api.Security;
 using BarManagement.Domain.Products;
 using BarManagement.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -53,6 +55,27 @@ public sealed class AuthApiTests : IAsyncLifetime
             "/api/auth/login",
             new { email = "admin-login@example.com", password = "WrongPassword1!" });
         Assert.Equal(HttpStatusCode.Unauthorized, invalidResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_is_rate_limited_after_too_many_attempts()
+    {
+        await CreateUserAsync("admin-rate-limit@example.com", RoleNames.Admin);
+
+        HttpStatusCode lastStatus = HttpStatusCode.OK;
+        for (var attempt = 0; attempt < 11; attempt++)
+        {
+            using var response = await _client.PostAsJsonAsync(
+                "/api/auth/login",
+                new
+                {
+                    email = "admin-rate-limit@example.com",
+                    password = "WrongPassword1!"
+                });
+            lastStatus = response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, lastStatus);
     }
 
     [Fact]
@@ -455,6 +478,333 @@ public sealed class AuthApiTests : IAsyncLifetime
             JsonOptions);
         Assert.NotNull(movements);
         Assert.Single(movements, movement => movement.Type == StockMovementType.Retirada);
+    }
+
+    [Fact]
+    public async Task Admin_manages_employees_lifecycle_and_security_headers_are_enforced()
+    {
+        var adminId = await CreateUserAsync("admin-lifecycle@example.com", RoleNames.Admin);
+        var adminToken = await LoginAsync("admin-lifecycle@example.com");
+
+        // Verify security headers and Correlation-Id sanitization
+        using (var healthReq = new HttpRequestMessage(HttpMethod.Get, "/health"))
+        {
+            healthReq.Headers.TryAddWithoutValidation("X-Correlation-Id", "bad id with spaces!");
+            using var healthResp = await _client.SendAsync(healthReq);
+            Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
+            Assert.Equal("nosniff", healthResp.Headers.GetValues("X-Content-Type-Options").Single());
+            Assert.Equal("DENY", healthResp.Headers.GetValues("X-Frame-Options").Single());
+            Assert.Equal("no-referrer", healthResp.Headers.GetValues("Referrer-Policy").Single());
+            var echoedCorrelation = healthResp.Headers.GetValues("X-Correlation-Id").Single();
+            Assert.NotEqual("bad id with spaces!", echoedCorrelation);
+        }
+
+        // Create employee
+        SetBearer(adminToken);
+        using var createResp = await _client.PostAsJsonAsync(
+            "/api/accounts/employees",
+            new { email = "emp-managed@example.com", password = TestPassword });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = await createResp.Content.ReadFromJsonAsync<AuthenticatedUserResponse>();
+        Assert.NotNull(created);
+
+        // List employees includes created employee and excludes admin
+        using var listResp = await _client.GetAsync("/api/accounts/employees");
+        Assert.Equal(HttpStatusCode.OK, listResp.StatusCode);
+        var employees = await listResp.Content.ReadFromJsonAsync<List<EmployeeAccountResponse>>();
+        Assert.NotNull(employees);
+        var listed = Assert.Single(employees, item => item.Id == created.Id);
+        Assert.True(listed.IsActive);
+        Assert.False(listed.IsLockedOut);
+        Assert.DoesNotContain(employees, item => item.Id == adminId);
+
+        // Non-admin cannot list, deactivate, reactivate or reset password
+        var empToken = await LoginAsync("emp-managed@example.com");
+        SetBearer(empToken);
+        using (var forbiddenList = await _client.GetAsync("/api/accounts/employees"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenList.StatusCode);
+        }
+        using (var forbiddenDeact = await _client.PostAsync($"/api/accounts/employees/{created.Id}/deactivate", null))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenDeact.StatusCode);
+        }
+
+        // Employee clocks in so we verify EmployeeEmail on Team WorkHours
+        var shiftStart = DateTime.UtcNow.AddHours(-1);
+        using (var clockIn = await _client.PostAsJsonAsync(
+                   "/api/work-hours/me/shift/start",
+                   new { operationId = Guid.NewGuid(), atUtc = shiftStart }))
+        {
+            Assert.Equal(HttpStatusCode.OK, clockIn.StatusCode);
+        }
+
+        // Admin cannot deactivate an Admin account via employee endpoint
+        SetBearer(adminToken);
+        using (var adminSelfDeact = await _client.PostAsync($"/api/accounts/employees/{adminId}/deactivate", null))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, adminSelfDeact.StatusCode);
+        }
+
+        // Team work-hours returns employeeEmail
+        using (var teamShiftsResp = await _client.GetAsync(
+                   $"/api/work-hours/team?employeeUserId={created.Id}&start={Uri.EscapeDataString(shiftStart.AddDays(-1).ToString("O"))}&end={Uri.EscapeDataString(shiftStart.AddDays(1).ToString("O"))}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, teamShiftsResp.StatusCode);
+            var shifts = await teamShiftsResp.Content.ReadFromJsonAsync<List<WorkShiftResponse>>(JsonOptions);
+            Assert.NotNull(shifts);
+            var shift = Assert.Single(shifts);
+            Assert.Equal("emp-managed@example.com", shift.EmployeeEmail);
+        }
+
+        // Deactivate employee -> login and /api/auth/me must return 401
+        using var deactResp = await _client.PostAsync(
+            $"/api/accounts/employees/{created.Id}/deactivate",
+            null);
+        Assert.Equal(HttpStatusCode.OK, deactResp.StatusCode);
+        var deactivated = await deactResp.Content.ReadFromJsonAsync<EmployeeAccountResponse>();
+        Assert.NotNull(deactivated);
+        Assert.False(deactivated.IsActive);
+        Assert.True(deactivated.IsLockedOut);
+
+        using (var blockedLogin = await _client.PostAsJsonAsync(
+                   "/api/auth/login",
+                   new { email = "emp-managed@example.com", password = TestPassword }))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, blockedLogin.StatusCode);
+        }
+
+        SetBearer(empToken);
+        foreach (var protectedRoute in new[]
+                 {
+                     "/api/auth/me",
+                     "/api/stock/Bar/products",
+                     "/api/tables",
+                     $"/api/tables/{Guid.NewGuid()}/orders",
+                     "/api/daily-menus/today",
+                     "/api/work-hours/me/open"
+                 })
+        {
+            using var blockedResp = await _client.GetAsync(protectedRoute);
+            Assert.Equal(HttpStatusCode.Unauthorized, blockedResp.StatusCode);
+        }
+
+        // Reactivate employee -> pre-deactivation token stays invalid, new login works again
+        SetBearer(adminToken);
+        using (var adminStillValid = await _client.GetAsync("/api/stock/Bar/products"))
+        {
+            Assert.Equal(HttpStatusCode.OK, adminStillValid.StatusCode);
+        }
+
+        using var reactResp = await _client.PostAsync(
+            $"/api/accounts/employees/{created.Id}/reactivate",
+            null);
+        Assert.Equal(HttpStatusCode.OK, reactResp.StatusCode);
+        var reactivated = await reactResp.Content.ReadFromJsonAsync<EmployeeAccountResponse>();
+        Assert.NotNull(reactivated);
+        Assert.True(reactivated.IsActive);
+        Assert.False(reactivated.IsLockedOut);
+
+        SetBearer(empToken);
+        using (var staleTokenAfterReactivate = await _client.GetAsync("/api/stock/Bar/products"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, staleTokenAfterReactivate.StatusCode);
+        }
+
+        var reactivatedToken = await LoginAsync("emp-managed@example.com");
+        SetBearer(reactivatedToken);
+        using (var activeAfterReactivate = await _client.GetAsync("/api/stock/Bar/products"))
+        {
+            Assert.Equal(HttpStatusCode.OK, activeAfterReactivate.StatusCode);
+        }
+
+        // Reset password -> weak password returns 400, strong password succeeds and invalidates old password and old tokens
+        SetBearer(adminToken);
+        using (var weakReset = await _client.PostAsJsonAsync(
+                   $"/api/accounts/employees/{created.Id}/reset-password",
+                   new { newPassword = "weak" }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, weakReset.StatusCode);
+        }
+
+        const string newPassword = "NewStrongPassword2!";
+        using var resetResp = await _client.PostAsJsonAsync(
+            $"/api/accounts/employees/{created.Id}/reset-password",
+            new { newPassword });
+        Assert.Equal(HttpStatusCode.NoContent, resetResp.StatusCode);
+
+        SetBearer(reactivatedToken);
+        using (var staleTokenAfterReset = await _client.GetAsync("/api/stock/Bar/products"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, staleTokenAfterReset.StatusCode);
+        }
+
+        using (var staleMeAfterReset = await _client.GetAsync("/api/auth/me"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, staleMeAfterReset.StatusCode);
+        }
+
+        using (var oldPwdLogin = await _client.PostAsJsonAsync(
+                   "/api/auth/login",
+                   new { email = "emp-managed@example.com", password = TestPassword }))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, oldPwdLogin.StatusCode);
+        }
+
+        using (var newPwdLogin = await _client.PostAsJsonAsync(
+                   "/api/auth/login",
+                   new { email = "emp-managed@example.com", password = newPassword }))
+        {
+            Assert.Equal(HttpStatusCode.OK, newPwdLogin.StatusCode);
+            var refreshedLogin = await newPwdLogin.Content.ReadFromJsonAsync<LoginResponse>();
+            Assert.NotNull(refreshedLogin);
+            SetBearer(refreshedLogin.AccessToken);
+            using var activeAfterReset = await _client.GetAsync("/api/stock/Bar/products");
+            Assert.Equal(HttpStatusCode.OK, activeAfterReset.StatusCode);
+        }
+
+        // DemoController returns 404 in Production environment
+        await using var prodFactory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("Authentication:Jwt:SigningKey", AuthApiFactory.SigningKey);
+            builder.UseSetting("Security:RequireHttps", "false");
+        });
+        string prodToken;
+        using (var prodScope = prodFactory.Services.CreateScope())
+        {
+            var prodDb = prodScope.ServiceProvider.GetRequiredService<BarManagementDbContext>();
+            await prodDb.Database.EnsureCreatedAsync();
+            var prodRoleManager = prodScope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+            if (!await prodRoleManager.RoleExistsAsync(RoleNames.Admin))
+            {
+                await prodRoleManager.CreateAsync(new IdentityRole<Guid>(RoleNames.Admin));
+            }
+
+            var prodUserManager = prodScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var prodAdmin = await prodUserManager.FindByEmailAsync("prod-admin@example.com");
+            if (prodAdmin is null)
+            {
+                prodAdmin = new ApplicationUser
+                {
+                    Email = "prod-admin@example.com",
+                    UserName = "prod-admin@example.com"
+                };
+                Assert.True((await prodUserManager.CreateAsync(prodAdmin, TestPassword)).Succeeded);
+                await prodUserManager.AddToRoleAsync(prodAdmin, RoleNames.Admin);
+            }
+
+            prodToken = prodScope.ServiceProvider
+                .GetRequiredService<JwtTokenService>()
+                .CreateToken(prodAdmin, [RoleNames.Admin])
+                .Token;
+        }
+
+        using var prodClient = prodFactory.CreateClient();
+        prodClient.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", prodToken);
+        using var prodDemo = await prodClient.GetAsync("/api/demo/greeting");
+        Assert.Equal(HttpStatusCode.NotFound, prodDemo.StatusCode);
+    }
+
+    [Fact]
+    public async Task Product_image_url_and_multipart_upload_validate_signatures_and_serve_files()
+    {
+        await CreateUserAsync("admin-images@example.com", RoleNames.Admin);
+        await CreateUserAsync("emp-images@example.com", RoleNames.Employee);
+        var adminToken = await LoginAsync("admin-images@example.com");
+        var empToken = await LoginAsync("emp-images@example.com");
+
+        SetBearer(adminToken);
+
+        // 1. Unsafe javascript: URL is rejected with 400
+        using (var unsafeCreate = await _client.PostAsJsonAsync(
+                   "/api/stock/Bar/products",
+                   new
+                   {
+                       name = "Coca-Cola",
+                       quantity = 10,
+                       salePrice = 6.50m,
+                       type = "Bebidas",
+                       imageUrl = "javascript:alert(1)"
+                   }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, unsafeCreate.StatusCode);
+        }
+
+        // 2. Valid https imageUrl succeeds
+        using var createResp = await _client.PostAsJsonAsync(
+            "/api/stock/Bar/products",
+            new
+            {
+                name = "Coca-Cola Lata 350ml",
+                quantity = 24,
+                salePrice = 6.50m,
+                type = "Bebidas",
+                imageUrl = "https://cdn.example.com/coca.png"
+            });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var product = await createResp.Content.ReadFromJsonAsync<ProductResponse>(JsonOptions);
+        Assert.NotNull(product);
+        Assert.Equal("https://cdn.example.com/coca.png", product.ImageUrl);
+
+        // 3. Employee cannot upload image (403 Forbidden)
+        SetBearer(empToken);
+        using (var empForm = new MultipartFormDataContent())
+        {
+            empForm.Add(new ByteArrayContent([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4]), "file", "coca.png");
+            using var empUpload = await _client.PostAsync($"/api/stock/Bar/products/{product.Id}/image", empForm);
+            Assert.Equal(HttpStatusCode.Forbidden, empUpload.StatusCode);
+        }
+
+        // 4. Admin fake file with .png name but text bytes is rejected (400 BadRequest)
+        SetBearer(adminToken);
+        using (var fakeForm = new MultipartFormDataContent())
+        {
+            fakeForm.Add(new ByteArrayContent("not-an-image-payload"u8.ToArray()), "file", "fake.png");
+            using var fakeUpload = await _client.PostAsync($"/api/stock/Bar/products/{product.Id}/image", fakeForm);
+            Assert.Equal(HttpStatusCode.BadRequest, fakeUpload.StatusCode);
+        }
+
+        // 5. Valid PNG magic bytes upload succeeds and serves static file
+        byte[] validPngHeader =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52
+        ];
+        string uploadedUrl;
+        using (var pngForm = new MultipartFormDataContent())
+        {
+            pngForm.Add(new ByteArrayContent(validPngHeader), "file", "coca.png");
+            using var uploadResp = await _client.PostAsync($"/api/stock/Bar/products/{product.Id}/image", pngForm);
+            Assert.Equal(HttpStatusCode.OK, uploadResp.StatusCode);
+            var updated = await uploadResp.Content.ReadFromJsonAsync<ProductResponse>(JsonOptions);
+            Assert.NotNull(updated);
+            Assert.NotNull(updated.ImageUrl);
+            Assert.StartsWith("/uploads/products/", updated.ImageUrl);
+            Assert.EndsWith(".png", updated.ImageUrl);
+            uploadedUrl = updated.ImageUrl!;
+        }
+
+        using (var staticGet = await _client.GetAsync(uploadedUrl))
+        {
+            Assert.Equal(HttpStatusCode.OK, staticGet.StatusCode);
+            Assert.Equal("nosniff", staticGet.Headers.GetValues("X-Content-Type-Options").Single());
+        }
+
+        // 6. Removing image clears ImageUrl and removes local file
+        using (var deleteImgResp = await _client.DeleteAsync($"/api/stock/Bar/products/{product.Id}/image"))
+        {
+            Assert.Equal(HttpStatusCode.OK, deleteImgResp.StatusCode);
+            var cleared = await deleteImgResp.Content.ReadFromJsonAsync<ProductResponse>(JsonOptions);
+            Assert.NotNull(cleared);
+            Assert.Null(cleared.ImageUrl);
+        }
+
+        using (var deletedStaticGet = await _client.GetAsync(uploadedUrl))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, deletedStaticGet.StatusCode);
+        }
     }
 
     private async Task<HttpResponseMessage> AnonymousGetAsync(string uri)

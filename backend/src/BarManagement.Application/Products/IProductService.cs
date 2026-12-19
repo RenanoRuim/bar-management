@@ -17,7 +17,8 @@ public interface IProductService
         decimal? salePrice,
         ProductType? type,
         Guid createdByUserId,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? imageUrl = null);
 
     Task<Product?> UpdateDetailsAsync(
         Guid id,
@@ -25,6 +26,13 @@ public interface IProductService
         decimal? salePrice,
         ProductType? type,
         StockSector sector,
+        CancellationToken cancellationToken,
+        string? imageUrl = null);
+
+    Task<Product?> UpdateImageAsync(
+        Guid id,
+        StockSector sector,
+        string? imageUrl,
         CancellationToken cancellationToken);
 
     Task<bool> DeactivateAsync(Guid id, StockSector sector, CancellationToken cancellationToken);

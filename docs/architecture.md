@@ -11,6 +11,7 @@ Os nomes de classes existentes seguem o padrão em inglês do scaffold .NET; a d
 - **BarManagement.Api**: Controllers, contratos JSON, validação HTTP, rotas, Swagger, tratamento de erros e composição da aplicação.
 - **BarManagement.Application**: serviços de casos de uso e interfaces de repositório, sem dependência do EF Core.
 - **BarManagement.Domain**: `Product`, `StockMovement`, `InternalConsumptionReview`, `RestaurantTable`, `DiningOrder`, `OrderItem`, `OrderItemAdjustment`, `MenuDish`, `Sale`, setores, estados e regras que não devem ser violadas.
+- O financeiro usa `FinancialCategory`, `FinancialEntry`, `FinancialEntryAdjustment` e `FinancialPayment`. Não compartilha entidades ou movimentos com estoque.
 - **BarManagement.Infrastructure**: DbContext, mapeamento PostgreSQL, migrations e implementação de repositórios com EF Core/Npgsql.
 - **BarManagement.Tests**: testes xUnit de domínio e HTTP. Os testes automatizados normais não dependem de um PostgreSQL em execução.
 
@@ -84,6 +85,16 @@ Cada comando exige um `operationId` UUID do cliente. Um índice único o torna u
 
 As tabelas de pedidos são aditivas: `restaurant_tables`, `dining_orders`, `menu_dishes`, `order_items`, `order_item_adjustments` e `sales`, com FKs restritivas para não apagar o histórico. `order_items` aponta a exatamente uma origem (produto do Bar com movimento associado, ou prato sem movimento); `sales` guarda total congelado e autor/revisor. Todos os autores e revisores de operações são IDs derivados do JWT; os clientes não enviam userId.
 
+Na Fase 4, todos os endpoints em `FinanceController` exigem papel `Admin`. A integração ocorre somente quando `Sale.Review` valida uma venda: dentro da mesma transação, o sistema cria uma `FinancialEntry` do tipo `Receber`, vinculada ao `saleId`, com valor congelado da venda e vencimento na data de validação. `FinancialEntry` tem lançamento original, ajustes assinados, pagamentos confirmados/estornados, cancelamento auditável e recalcula estados no backend. Não existem dashboards ou lucro contábil.
+
+Na Fase 5, `FinanceReportsController` expõe somente leitura em `/api/reports/finance/dashboard`, protegido por papel `Admin`. `FinanceReportService` valida o período UTC de até 366 dias; `FinanceReportRepository` agrega vendas, lançamentos, ajustes e pagamentos no backend. O endpoint não altera registros financeiros. Pendências e devoluções são separadas; pagamentos estornados não entram no caixa realizado. Não há métrica de lucro porque não existem custos suficientes no modelo.
+
+Na Fase 6, `DailyMenu` e `DailyMenuItem` adicionam uma seleção diária sobre o catálogo `MenuDish` existente. `daily_menus.menu_date` é único e usa o dia local confirmado em `America/Sao_Paulo`. `DailyMenuStatus` separa `Rascunho` e `Publicado`. Itens publicados congelam nome e preço e não são ligados a estoque da Cozinha. `DailyMenusController` exige autenticação; edição/publicação exige Admin e alteração de disponibilidade permite Admin/Funcionário. Ao adicionar prato ao pedido, `OrderRepository` verifica o cardápio publicado da data local: item ausente ou indisponível é rejeitado; sem cardápio publicado preserva o fallback do catálogo atual.
+
+Na Fase 7, `WorkShift`, `WorkInterval` e `WorkShiftCorrection` registram jornada sem misturar estoque, vendas ou financeiro. O funcionário é derivado da claim `sub` do JWT; cliente não envia autoria. `WorkShift` possui operação única de entrada e opcional operação de saída; intervalos seguem o mesmo padrão. Admin corrige o turno ou um intervalo criando registro `work_shift_corrections` append-only. O sistema impede turno aberto duplicado e intervalo aberto duplicado. Instantes são UTC e a apresentação usa `America/Sao_Paulo`. Não há fechamento de período nem cálculo salarial/legal.
+
+Pagamentos usam `operationId` único, transações EF e saldo restante calculado no servidor. Um pagamento parcial atualiza o lançamento para `Parcial`; pagamentos que atingem o ajuste do lançamento atualizam para `Pago`. Estorno marca o pagamento como `Estornado`, preserva o valor/autor/instante e recalcula o lançamento. Cancelamento exige justificativa e não apaga registros; lançamento com pagamento confirmado não pode ser cancelado até que os pagamentos sejam estornados.
+
 Excluir um produto significa inativá-lo (`is_active = false`). Produtos inativos somem das consultas e não aceitam novos movimentos, mas permanecem no banco para preservar o histórico. Não existe restauração na API atual.
 
 ## Injeção de dependência e erros
@@ -94,13 +105,23 @@ Erros de validação HTTP retornam 400, recurso inexistente retorna 404, saldo i
 
 ## Persistência e migrations
 
-O EF Core mapeia produtos, movimentos, revisões, Identity e pedidos; Npgsql é o provedor. `InitialCreate` cria produtos, `AddStockMovementsAndProductArchive` adiciona o estado ativo e histórico, `AddIdentityAndStockMovementAuthor` adiciona Identity e autor nullable, `SeparateStockSectorsAndInternalConsumptionReview` aplica a separação, motivo, revisão e compensação, e `AddDiningOrdersAndSales` cria apenas as seis tabelas novas. O usuário deve revisar e aplicar migrations; não presumir que já foram aplicadas nem executá-las em produção sem processo aprovado.
+O EF Core mapeia produtos, movimentos, revisões, Identity, pedidos e financeiro; Npgsql é o provedor. `InitialCreate` cria produtos, `AddStockMovementsAndProductArchive` adiciona o estado ativo e histórico, `AddIdentityAndStockMovementAuthor` adiciona Identity e autor nullable, `SeparateStockSectorsAndInternalConsumptionReview` aplica a separação, motivo, revisão e compensação, `AddDiningOrdersAndSales` cria as tabelas de pedidos e vendas, e `AddFinanceModule` cria categorias, lançamentos, ajustes e pagamentos aditivamente. O usuário deve revisar e aplicar migrations; não presumir que já foram aplicadas nem executá-las em produção sem processo aprovado.
 
 O preço está como PostgreSQL `numeric` sem moeda, escala ou precisão máxima definidas. Decida essas regras antes de congelar o esquema de produção. User Secrets armazenam credenciais locais; `.env.example` é apenas referência, pois ASP.NET Core não carrega `.env` automaticamente.
+
+## Preparação operacional
+
+A API inicializa health liveness e readiness separadamente. `/health` e `/health/live` representam disponibilidade do processo; `/health/ready` verifica PostgreSQL sem revelar detalhes ao cliente. Requisições recebem correlation ID em `X-Correlation-Id` e logs estruturados registram método, caminho e status sem body, senha ou JWT.
+
+Login possui rate limiting por IP e o Identity possui lockout. Corpos HTTP são limitados e timeout padrão é aplicado pela API. CORS é explícito por ambiente; não há wildcard configurado. Uma implantação pública requer HTTPS/TLS, proxy reverso e configuração operacional que ainda não foi decidida.
+
+O estado atual não inclui revogação imediata de JWT nem refresh token. A chave JWT e a connection string devem vir de User Secrets/secret manager/variáveis de ambiente. Nenhuma migration deve ser aplicada em produção sem backup, banco isolado, aprovação e procedimento de recuperação.
 
 ## Frontends
 
 Expo e React/Vite conversam com a API HTTP; nenhum frontend conecta diretamente ao PostgreSQL. Os clientes devem enviar `operationId` estável em cada tentativa de movimento/adição de item e reutilizar o mesmo UUID ao tentar novamente a mesma operação. Uma operação nova precisa de outro UUID. O mobile inclui fluxo de mesas, catálogo e pedidos; o web permite Admin consultar e revisar vendas pendentes. O painel web não terá modo offline. A fila persistente e sincronização do Android continuam futuras.
+
+Na Fase 8 o Android usa `expo-sqlite` para catálogo e uma outbox local. O cache guarda última leitura de produtos/pratos com timestamp. Rascunho de pedido fica somente no SQLite e não usa endpoint nem baixa estoque. Entrada/saída de jornada usa UUID persistente e sincronizacao com o servidor. O servidor continua autoritativo e deriva autor do JWT. Logout fica bloqueado enquanto houver itens pendentes ou em atencao do usuario. Estoque, consumo interno e fechamento continuam online-only. Esta fase nao cria migration no servidor.
 
 ## Testes
 

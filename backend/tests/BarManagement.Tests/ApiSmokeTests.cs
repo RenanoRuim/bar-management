@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using BarManagement.Api.Security;
 using BarManagement.Infrastructure.Persistence;
-using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,27 +11,15 @@ using Xunit;
 
 namespace BarManagement.Tests;
 
-public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>>, IDisposable
+public sealed class ApiSmokeTests : IAsyncLifetime
 {
-    private readonly WebApplicationFactory<Program> _factory;
-    private readonly HttpClient _client;
+    private readonly AuthApiFactory _factory = new();
+    private HttpClient _client = null!;
 
-    public ApiSmokeTests(WebApplicationFactory<Program> factory)
+    public async Task InitializeAsync()
     {
-        _factory = factory.WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureAppConfiguration((_, configuration) =>
-            {
-                configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ConnectionStrings:DefaultConnection"] =
-                        "Host=localhost;Database=bar_management_tests;Username=test;Password=test",
-                    ["Authentication:Jwt:SigningKey"] =
-                        "TestOnlySigningKey-NotForProduction-123456"
-                });
-            });
-        });
         _client = _factory.CreateClient();
+        await _factory.InitializeDatabaseAsync();
     }
 
     [Fact]
@@ -44,9 +32,34 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     }
 
     [Fact]
+    public async Task Liveness_endpoint_returns_healthy_without_database_check()
+    {
+        await using var offlineDbFactory = new WebApplicationFactory<Program>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.ConfigureAppConfiguration((_, configuration) =>
+                {
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:DefaultConnection"] =
+                            "Host=127.0.0.1;Port=1;Database=offline_test;Username=test;Password=test;Timeout=1",
+                        ["Authentication:Jwt:SigningKey"] =
+                            AuthApiFactory.SigningKey
+                    });
+                });
+            });
+        using var offlineClient = offlineDbFactory.CreateClient();
+
+        using var response = await offlineClient.GetAsync("/health/live");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Healthy", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Demo_endpoint_returns_application_service_response()
     {
-        SetAuthorization("Funcionário");
+        await SetAuthorizationAsync("Funcionário");
         using var response = await _client.GetAsync("/api/demo/greeting");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -56,7 +69,7 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     [Fact]
     public async Task Create_product_rejects_missing_required_fields()
     {
-        SetAuthorization("Admin");
+        await SetAuthorizationAsync("Admin");
         using var content = new StringContent("{}", Encoding.UTF8, "application/json");
 
         using var response = await _client.PostAsync("/api/products", content);
@@ -70,7 +83,7 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     [Fact]
     public async Task Create_product_rejects_unknown_type()
     {
-        SetAuthorization("Admin");
+        await SetAuthorizationAsync("Admin");
         const string product = """
             {
               "name": "Suco",
@@ -89,7 +102,7 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     [Fact]
     public async Task Withdraw_stock_rejects_an_empty_operation_id()
     {
-        SetAuthorization("Funcionário");
+        await SetAuthorizationAsync("Funcionário");
         const string requestBody = """
             {
               "operationId": "00000000-0000-0000-0000-000000000000",
@@ -113,24 +126,39 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
-    private void SetAuthorization(string role)
+    private async Task SetAuthorizationAsync(string role)
     {
-        var token = _factory.Services.GetRequiredService<JwtTokenService>().CreateToken(
-        new ApplicationUser
+        using var scope = _factory.Services.CreateScope();
+        var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+        if (!await roleManager.RoleExistsAsync(role))
         {
-            Id = Guid.NewGuid(),
-            Email = "test@example.com",
-            UserName = "test@example.com"
-        },
-        [role]).Token;
+            await roleManager.CreateAsync(new IdentityRole<Guid>(role));
+        }
+
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var email = $"smoke-{Guid.NewGuid():N}@example.com";
+        var user = new ApplicationUser
+        {
+            Email = email,
+            UserName = email
+        };
+        var createResult = await userManager.CreateAsync(user, "SmokeTest1!");
+        Assert.True(createResult.Succeeded);
+        await userManager.AddToRoleAsync(user, role);
+
+        var token = _factory.Services
+            .GetRequiredService<JwtTokenService>()
+            .CreateToken(user, [role])
+            .Token;
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer",
-        token);
+            token);
     }
 
-    public void Dispose()
+    public Task DisposeAsync()
     {
         _client.Dispose();
         _factory.Dispose();
+        return Task.CompletedTask;
     }
 }

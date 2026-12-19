@@ -40,10 +40,16 @@ Preparar a base técnica para um sistema centralizado de gerenciamento de um peq
 - Rejeição de consumo não desfaz a saída; Admin pode registrar ajuste compensatório com delta, justificativa, operação idempotente e vínculo à saída rejeitada.
 - Migration aditiva atribui produtos existentes ao Bar e mantém movimentos existentes sem motivo/autor quando indisponíveis.
 - Documentação de arquitetura, requisitos, decisões de negócio conhecidas e plano offline.
+- Fase 4 financeira mínima: contas a pagar/receber, pagamentos parciais, split manual, estornos, cancelamentos e categorias administradas por Admin.
+- Fase 5 mínima: dashboard Admin de vendas validadas/pendentes/devolvidas, competência, caixa realizado, vencidos, saldos abertos e comparação com período anterior.
+- Fase 6 mínima: cardápio diário interno por data, estados Rascunho/Publicado, snapshot de nome/preço, ordem, disponibilidade e copy do dia anterior.
+- Fase 7 mínima: turnos próprios, intervalos múltiplos, consulta da equipe pelo Admin e correções auditáveis sem folha ou horas extras legais.
+- Fase 8 mínima: cache SQLite de catálogo, outbox limitada para entrada/saída de jornada e rascunho local de pedido sem envio.
+- Fase 9: preparação técnica local, auditoria de segurança/operacao, health liveness/readiness, rate limit e documentação de release.
 
 ## Fora do escopo atual
 
-Não serão implementados pedidos, vendas efetivas, pagamentos, financeiro, receitas da cozinha, fechamento de operações, refresh tokens ou fila/sincronização offline nesta etapa. Venda é somente motivo de saída manual; pedidos futuros devem debitar o produto do Bar uma única vez ao adicionar o item, e venda de prato não baixa automaticamente o estoque da Cozinha. A autorização é aplicada na API; o estado visual dos frontends não é uma barreira de segurança.
+Pedidos, vendas, estoque, financeiro, cardápio e jornada são módulos separados. O financeiro não é criado por venda pendente: após validação pelo Admin, uma venda validada gera conta a receber pendente; pagamento posterior registra entrada e atualiza o saldo do lançamento. Não há caixa diário, lucro contábil, relatórios avançados, parcelamento automático, impostos ou folha de pagamento nesta fase. O dashboard separa competência e caixa realizado e não apresenta lucro sem custos completos. O cardápio diário é interno, usa `America/Sao_Paulo`, não gera estoque da Cozinha e não possui exportação pública nesta fase. Jornada registra turnos/intervalos em UTC, apresenta em `America/Sao_Paulo`, não calcula horas extras legais e não fecha folha. Refresh tokens e fila/sincronização offline continuam fora do escopo.
 
 ## Pontos a decidir antes dos módulos
 

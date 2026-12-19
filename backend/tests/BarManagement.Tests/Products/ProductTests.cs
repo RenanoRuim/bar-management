@@ -15,6 +15,7 @@ public sealed class ProductTests
         Assert.Equal(0, product.Quantity);
         Assert.Equal(7.50m, product.SalePrice);
         Assert.Equal(ProductType.Bebidas, product.Type);
+        Assert.Null(product.ImageUrl);
     }
 
     [Fact]
@@ -46,13 +47,18 @@ public sealed class ProductTests
         var product = new Product("Suco", 5, 7.50m, ProductType.Bebidas);
         var id = product.Id;
 
-        product.UpdateDetails("Suco natural", 8.00m, ProductType.Lanches);
+        product.UpdateDetails(
+            "Suco natural",
+            8.00m,
+            ProductType.Lanches,
+            "https://cdn.example.com/suco.png");
 
         Assert.Equal(id, product.Id);
         Assert.Equal(5, product.Quantity);
         Assert.Equal("Suco natural", product.Name);
         Assert.Equal(8.00m, product.SalePrice);
         Assert.Equal(ProductType.Lanches, product.Type);
+        Assert.Equal("https://cdn.example.com/suco.png", product.ImageUrl);
     }
 
     [Fact]
@@ -75,5 +81,26 @@ public sealed class ProductTests
         Assert.Equal(StockSector.Cozinha, product.Sector);
         Assert.Null(product.SalePrice);
         Assert.Null(product.Type);
+    }
+
+    [Theory]
+    [InlineData("https://images.example.com/coca-cola.webp")]
+    [InlineData("http://192.168.1.10:5080/uploads/products/abc123.jpg")]
+    [InlineData("/uploads/products/a1b2c3d4.png")]
+    public void Accepts_safe_product_image_urls(string imageUrl)
+    {
+        var product = new Product("Coca-Cola", 12, 6.50m, ProductType.Bebidas, imageUrl);
+        Assert.Equal(imageUrl, product.ImageUrl);
+    }
+
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("data:image/png;base64,AAAA")]
+    [InlineData("/uploads/products/../../appsettings.json")]
+    [InlineData("ftp://example.com/coca.png")]
+    public void Rejects_unsafe_product_image_urls(string unsafeUrl)
+    {
+        Assert.Throws<ArgumentException>(
+            () => new Product("Coca-Cola", 12, 6.50m, ProductType.Bebidas, unsafeUrl));
     }
 }

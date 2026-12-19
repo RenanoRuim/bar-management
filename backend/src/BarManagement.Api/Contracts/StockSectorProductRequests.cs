@@ -17,6 +17,8 @@ public sealed class CreateSectorProductRequest : IValidatableObject
 
     public ProductType? Type { get; init; }
 
+    public string? ImageUrl { get; init; }
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (SalePrice is <= 0)
@@ -24,6 +26,11 @@ public sealed class CreateSectorProductRequest : IValidatableObject
             yield return new ValidationResult(
                 "O preço de venda precisa ser maior que zero quando informado.",
                 [nameof(SalePrice)]);
+        }
+
+        if (!Product.IsValidImageUrl(ImageUrl, out var imageError))
+        {
+            yield return new ValidationResult(imageError!, [nameof(ImageUrl)]);
         }
     }
 }
@@ -38,6 +45,8 @@ public sealed class UpdateSectorProductRequest : IValidatableObject
 
     public ProductType? Type { get; init; }
 
+    public string? ImageUrl { get; init; }
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (SalePrice is <= 0)
@@ -45,6 +54,11 @@ public sealed class UpdateSectorProductRequest : IValidatableObject
             yield return new ValidationResult(
                 "O preço de venda precisa ser maior que zero quando informado.",
                 [nameof(SalePrice)]);
+        }
+
+        if (!Product.IsValidImageUrl(ImageUrl, out var imageError))
+        {
+            yield return new ValidationResult(imageError!, [nameof(ImageUrl)]);
         }
     }
 }

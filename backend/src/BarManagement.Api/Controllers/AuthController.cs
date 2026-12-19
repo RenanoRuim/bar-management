@@ -5,6 +5,7 @@ using BarManagement.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace BarManagement.Api.Controllers;
 
@@ -27,6 +28,7 @@ public sealed class AuthController : ControllerBase
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("login")]
     [HttpPost("login")]
     [ProducesResponseType<LoginResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -34,7 +36,7 @@ public sealed class AuthController : ControllerBase
         LoginRequest request)
     {
         var user = await _userManager.FindByEmailAsync(request.Email!);
-        if (user is null)
+        if (user is null || await _userManager.IsLockedOutAsync(user))
         {
             return Unauthorized();
         }
@@ -46,6 +48,11 @@ public sealed class AuthController : ControllerBase
         if (!signInResult.Succeeded)
         {
             return Unauthorized();
+        }
+
+        if (string.IsNullOrWhiteSpace(user.SecurityStamp))
+        {
+            await _userManager.UpdateSecurityStampAsync(user);
         }
 
         var roles = (await _userManager.GetRolesAsync(user)).ToArray();
@@ -70,7 +77,7 @@ public sealed class AuthController : ControllerBase
         }
 
         var user = await _userManager.FindByIdAsync(userId.ToString());
-        if (user is null)
+        if (user is null || await _userManager.IsLockedOutAsync(user))
         {
             return Unauthorized();
         }

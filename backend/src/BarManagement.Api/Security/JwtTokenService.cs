@@ -9,6 +9,8 @@ namespace BarManagement.Api.Security;
 
 public sealed class JwtTokenService
 {
+    public const string SecurityStampClaimType = "security_stamp";
+
     private readonly JwtSettings _settings;
 
     public JwtTokenService(IOptions<JwtSettings> settings)
@@ -20,12 +22,19 @@ public sealed class JwtTokenService
         ApplicationUser user,
         IReadOnlyCollection<string> roles)
     {
+        if (string.IsNullOrWhiteSpace(user.SecurityStamp))
+        {
+            throw new InvalidOperationException(
+                "User must have a valid SecurityStamp before issuing a JWT.");
+        }
+
         var expiresAtUtc = DateTime.UtcNow.AddMinutes(_settings.ExpirationMinutes);
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new(JwtRegisteredClaimNames.Email, user.Email!),
-            new(JwtRegisteredClaimNames.Name, user.UserName!)
+            new(JwtRegisteredClaimNames.Name, user.UserName!),
+            new(SecurityStampClaimType, user.SecurityStamp)
         };
         claims.AddRange(roles.Select(role => new Claim("role", role)));
 

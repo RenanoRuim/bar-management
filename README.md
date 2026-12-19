@@ -151,6 +151,90 @@ Rotas principais:
 - `GET /api/menu/dishes` (autenticado); `POST /api/menu/dishes`; `PUT/DELETE /api/menu/dishes/{dishId}` (Admin).
 - `GET /api/sales/pending`; `POST /api/sales/{saleId}/validate`; `POST /api/sales/{saleId}/return` (Admin).
 
+## Financeiro
+
+Somente Admin acessa o módulo financeiro. Valores usam BRL com `decimal` e PostgreSQL `numeric(12,2)`, com arredondamento Half-Up em duas casas. Contas a pagar e receber têm estados `Pendente`, `Parcial`, `Pago`, `Vencido` e `Cancelado`.
+
+- A validação de uma venda cria automaticamente uma conta a receber pendente vinculada à venda. Venda pendente não gera receita confirmada.
+- Recebimentos podem ser parciais e divididos entre `Dinheiro`, `PIX`, `CartaoDebito` e `CartaoCredito`. Não há parcelamento automático nesta fase.
+- A competência separa a data da venda/despesa da data efetiva dos pagamentos. Não há abertura/fechamento de caixa diário.
+- Contas a pagar exigem categoria de despesa, descrição, valor, competência, vencimento e fornecedor opcional. Categorias iniciais são gerenciadas pelo Admin.
+- Ajustes de valor, cancelamentos e estornos são auditáveis e append-only; registros originais não são apagados.
+- Não há dashboard financeiro nem cálculo de lucro contábil nesta fase. O painel mostra totais por lançamento e pagamentos confirmados.
+
+Rotas financeiras:
+
+- `GET/POST /api/finance/categories`; `PUT/DELETE /api/finance/categories/{id}`: categorias e classificação.
+- `GET /api/finance/entries?kind=Receber|Pagar&status=...`; `GET /api/finance/entries/{id}`.
+- `POST /api/finance/payables`: cria conta a pagar.
+- `POST /api/finance/entries/{id}/adjustments`: ajuste auditável de valor.
+- `POST /api/finance/entries/{id}/cancel`: cancela sem remover histórico.
+- `POST /api/finance/entries/{id}/payments`: registra recebimento/pagamento parcial ou integral com `operationId`.
+- `POST /api/finance/payments/{id}/estornar`: estorna pagamento preservando o registro original.
+
+## Relatórios financeiros
+
+Somente Admin acessa `GET /api/reports/finance/dashboard?start={ISO UTC}&end={ISO UTC}`. O intervalo é obrigatório, usa limites `[start, end)` e permite no máximo 366 dias. O período padrão no web é o mês atual UTC.
+
+- `validatedSales`: vendas com `SaleStatus.Validada`, somadas pela data `ReviewedAtUtc`.
+- `pendingSales`: vendas com `SaleStatus.Pendente`, somadas pela data `CreatedAtUtc`; são exibidas separadamente e não entram em receita confirmada.
+- `returnedSales`: vendas devolvidas pela data `ReviewedAtUtc`, excluídas da receita confirmada.
+- `competenceReceipts`: lançamentos `Receber` não cancelados somados por `CompetenceDateUtc`, incluindo ajustes; não considera pagamentos.
+- `competencePayments`: lançamentos `Pagar` não cancelados somados por `CompetenceDateUtc`, incluindo ajustes.
+- `cashInflows` e `cashOutflows`: pagamentos confirmados com `PaidAtUtc` no período, vinculados a lançamentos `Receber` ou `Pagar`; pagamentos estornados são excluídos.
+- `overdueReceivables` e `overduePayables`: saldo ajustado não pago cujo `DueDateUtc` é anterior à data atual UTC.
+- `receivablesOutstanding` e `payablesOutstanding`: saldos ajustados menos pagamentos confirmados em todos os lançamentos abertos.
+- Agrupamentos por categoria de lançamento e por forma de pagamento. Não há agrupamento por funcionário/setor porque os dados financeiros não sustentam essa classificação.
+- Comparação usa o período imediatamente anterior com a mesma duração.
+
+Não há métrica de lucro nesta fase. Não existem custo de aquisição, folha, impostos ou critérios contábeis completos para isso. O dashboard não altera registros e não exige migration.
+
+## Registro de horas trabalhadas
+
+Funcionários podem iniciar/encerrar turnos próprios e registrar múltiplos intervalos no turno. Intervalos precisam ser encerrados antes da saída. Uma entrada não é permitida enquanto já existe turno aberto para o usuário.
+
+- Instantes são persistidos em UTC e apresentados no fuso `America/Sao_Paulo`.
+- Múltiplos turnos por dia são permitidos.
+- Funcionário consulta somente os próprios registros.
+- Admin consulta registros da equipe e corrige entrada/saída de turno ou intervalo com justificativa.
+- Correções são append-only e registram valor anterior, novo valor, autor e `operationId`.
+- Não há fechamento/aprovação de período, folha de pagamento, cálculo oficial de horas extras, benefícios, impostos ou descontos nesta fase.
+- Totais simples são duração bruta, tempo de intervalos e duração líquida; não são horas extras legais.
+- Retenção indefinida e sem exclusão física.
+
+Rotas:
+
+- `GET /api/work-hours/me/open`
+- `GET /api/work-hours/me?start=ISO&end=ISO`
+- `POST /api/work-hours/me/shift/start|end`
+- `POST /api/work-hours/me/interval/start|end`
+- `GET /api/work-hours/team?employeeUserId=&start=&end=` — Admin
+- `POST /api/work-hours/shifts/{shiftId}/corrections` — Admin
+
+## Cardápio diário
+
+O catálogo comercial existente em `menu_dishes` continua sendo a única fonte de pratos. A Fase 6 adiciona cardápios por data sem duplicar o catálogo.
+
+- O dia é calculado no fuso `America/Sao_Paulo`. O formato da data é `yyyy-MM-dd`.
+- Há no máximo um cardápio por data. Estados: `Rascunho` e `Publicado`.
+- Admin cria, copia, salva e publica. Publicado não pode ser editado diretamente.
+- Cópia do dia anterior cria um novo rascunho para a data destino.
+- Cada item publicado guarda nome e preço congelados no momento da montagem/publicação. Alterações posteriores no catálogo ou em outro cardápio não alteram os itens publicados nem pedidos antigos.
+- Pratos podem ser ordenados e marcados disponíveis/indisponíveis. A disponibilidade pode ser alterada por Admin ou Funcionário.
+- Quando existe um cardápio publicado na data local, somente pratos listados e disponíveis podem ser adicionados a pedidos. Quando não existe cardápio publicado, o catálogo permanece como fallback.
+- A divulgação desta fase é interna e autenticada no painel web e no app; não há página pública, PDF, imagem ou link público.
+- Pratos continuam sem vínculo com insumos ou movimentos da Cozinha.
+
+Rotas:
+
+- `GET /api/daily-menus/today`
+- `GET /api/daily-menus/{yyyy-MM-dd}`
+- `GET /api/daily-menus?take=30`
+- `PUT /api/daily-menus/{yyyy-MM-dd}` — Admin
+- `POST /api/daily-menus/{yyyy-MM-dd}/publish` — Admin
+- `POST /api/daily-menus/copy` — Admin
+- `PUT /api/daily-menus/{yyyy-MM-dd}/items/{dishId}/availability` — Admin ou Funcionário
+
 ## Documentação
 
 - [Requisitos e escopo](docs/requirements.md)
@@ -158,7 +242,16 @@ Rotas principais:
 - [Regras confirmadas e pendentes](docs/business-rules.md)
 - [Estratégia offline Android](docs/offline-strategy.md)
 - [Quests de aprendizagem do módulo de estoque](docs/stock-module-quests.md)
+- [Auditoria de preparação para produção](docs/production-hardening.md)
+- [Checklist pré-release](docs/pre-release-checklist.md)
+- [Runbook operacional](docs/operational-runbook.md)
 
 ## Limites atuais
 
-A API mantém estoque e histórico separados por setor, pedidos com itens e autoria, e vendas pendentes de validação. Não há pagamentos, contas financeiras, consumo automático da Cozinha, refresh tokens ou sincronização offline nesta etapa. `/health` verifica o processo HTTP, não a conexão ao banco.
+A API mantém estoque e histórico separados por setor, pedidos com itens e autoria, vendas pendentes de validação e financeiro mínimo. Não há caixa diário, lucro contábil, relatórios avançados, parcelamento automático, consumo automático da Cozinha ou refresh tokens nesta etapa. O Android possui cache e outbox limitados conforme a seção de suporte offline.
+
+## Preparação para uso real
+
+A Fase 9 é uma auditoria local, não uma publicação automática. `/health/live` verifica o processo e `/health/ready` verifica o PostgreSQL. Login possui rate limit, o corpo HTTP tem limite e timeout, e respostas internas usam problem details sem detalhe de exceção.
+
+HTTPS externo, provedor, DNS, backup, restauração real, domínio, RPO/RTO e acesso operacional ainda não foram validados ou definidos. Consultar [Auditoria de preparação para produção](docs/production-hardening.md), [Checklist pré-release](docs/pre-release-checklist.md) e [Runbook operacional](docs/operational-runbook.md) antes de expor o sistema à internet.

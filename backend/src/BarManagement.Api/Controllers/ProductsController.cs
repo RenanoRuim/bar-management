@@ -1,9 +1,9 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using BarManagement.Api.Contracts;
 using BarManagement.Api.Security;
 using BarManagement.Application.Products;
 using BarManagement.Domain.Products;
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -69,7 +69,8 @@ public sealed class ProductsController : ControllerBase
             request.SalePrice!.Value,
             request.Type!.Value,
             userId.Value,
-            cancellationToken);
+            cancellationToken,
+            request.ImageUrl);
         var response = ToResponse(product);
 
         return CreatedAtAction(
@@ -94,7 +95,8 @@ public sealed class ProductsController : ControllerBase
             request.SalePrice!.Value,
             request.Type!.Value,
             StockSector.Bar,
-            cancellationToken);
+            cancellationToken,
+            request.ImageUrl);
 
         if (product is null)
         {
@@ -271,7 +273,8 @@ public sealed class ProductsController : ControllerBase
             product.Quantity,
             product.SalePrice,
             product.Type,
-            product.Sector);
+            product.Sector,
+            product.ImageUrl);
     }
 
     private static StockMovementResponse ToMovementResponse(StockMovement movement)
